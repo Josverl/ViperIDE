@@ -131,7 +131,7 @@ document.addEventListener('dirRemoved', e => typechecking.removePath(e.detail.pa
 ```
 
 - `renamePath` / `removePath` update the mirror and any open editors.
-- `hydrateWorkspace(files)` merges `.py` files into the mirror without removing
+- `hydrateWorkspace(files)` merges `.py` and `.pyi` files into the mirror without removing
   anything.
 - `replaceWorkspace(files, { preservePaths })` reconciles the mirror to a
   complete snapshot. Open editor buffers (including unsaved edits) always win
@@ -152,6 +152,29 @@ await syncDevicePythonWorkspace({
 
 Device reads are sequential because raw-mode commands cannot overlap, and
 unreadable files are preserved rather than dropped.
+
+Mounted ROMFS sources under `/rom` are included in this same workspace snapshot.
+The import roots `/workspace/rom` and `/workspace/rom/lib` follow
+`/workspace/lib`, so modules in `/rom/lib` can be imported by their bare names
+without overriding ordinary libraries. This requires a worker whose generated
+configuration preserves custom workspace import roots; older workers that
+discard them need the corresponding `pyright-worker` fix.
+
+The pinned `@mp-typing/pyright-worker` 0.4.10 preserves these roots, so ROMFS
+imports work with registry-based builds as well as
+[local-package builds](Development.md#build-with-local-codemirror-packages).
+
+ROMFS is optional: missing or inaccessible `/rom` directories are skipped
+without warnings. Files that become inaccessible during a read preserve their
+previous mirror entry without a warning; a subsequent listing that omits them
+removes closed-file entries. Transport failures and invalid UTF-8 remain visible,
+as do genuine missing-import and type diagnostics.
+
+Only whole-workspace mode mirrors unopened device files, including ROMFS;
+`openFilesOnly` mode is unchanged. Custom `/romfs` mounts are not configured.
+Pyright reads `.py` and `.pyi`, not compiled `.mpy` bytecode. Keep source files or
+provide matching `.pyi` sidecars for compiled modules; a sidecar describes types,
+not runtime availability.
 
 Board selection is driven by device metadata. On `deviceConnected`, ViperIDE
 queues a selection that resolves the target from `sys.platform` (MicroPython) or

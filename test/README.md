@@ -54,6 +54,11 @@ and after the run. Package installs are redirected into `<root>/lib` by handing 
 package manager a device descriptor whose `sys.path` points there - **the board's own
 `/lib` is never written to.**
 
+ROMFS type-checking tests use `/rom`-shaped files in the disposable VM, not writes
+to hardware ROMFS. They cover source/stub imports and quiet optional access;
+unsupported boards do not need ROMFS. Compiled `.mpy` files require matching
+source or `.pyi` files for type analysis.
+
 ## Suites
 
 - **REPL** - raw mode entry/exit, `exec()` stdout/exception/timeout handling, large and

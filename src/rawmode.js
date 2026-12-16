@@ -237,7 +237,8 @@ export class MpRawMode {
         return res
     }
 
-    async readFile(fn) {
+    /* Optional reads return null on filesystem errors, not for empty files. */
+    async readFile(fn, { optional = false } = {}) {
         const rsp = await this.exec(`
 try:
  import binascii
@@ -245,12 +246,17 @@ try:
  h(b'')
 except:
  h=lambda b: ''.join('{:02x}'.format(byte) for byte in b)
-with open(${pyStr(fn)},'rb') as f:
- while 1:
-  b=f.read(64)
-  if not b:break
-  print(h(b),end='')
+try:
+ with open(${pyStr(fn)},'rb') as f:
+  while 1:
+   b=f.read(64)
+   if not b:break
+   print(h(b),end='')
+except OSError:
+ if not ${optional ? 'True' : 'False'}: raise
+ print('!',end='')
 `)
+        if (optional && rsp.endsWith('!')) { return null }
         if (rsp.length) {
             return new Uint8Array(rsp.match(/../g).map(h=>parseInt(h,16)))
         } else {
@@ -464,7 +470,11 @@ print('%s|%s|%s'%(fu,ff,fs))
     async walkFs() {
         const rsp = await this.exec(`
 def walk(p):
- for n in os.listdir(p if p else '/'):
+ try: names=os.listdir(p if p else '/')
+ except OSError:
+  if p == '/rom' or p.startswith('/rom/'): return
+  raise
+ for n in names:
   fn=p+'/'+n
   try: s=os.stat(fn)
   except: s=(0,)*7

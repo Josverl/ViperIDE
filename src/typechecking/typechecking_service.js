@@ -432,7 +432,7 @@ export class TypecheckingService {
   hydrateWorkspace(files) {
     let hydrated = 0
     for (const [path, content] of Object.entries(files || {})) {
-      if (!path.endsWith('.py') || typeof content !== 'string') { continue }
+      if (!(path.endsWith('.py') || path.endsWith('.pyi')) || typeof content !== 'string') { continue }
       const workspacePath = this.workspacePath(path)
       if (this.setWorkspaceFile(workspacePath, content)) { hydrated++ }
     }
@@ -456,7 +456,7 @@ export class TypecheckingService {
       preservePaths.map(path => this.workspacePath(path)),
     )
     for (const [path, content] of Object.entries(files || {})) {
-      if (!path.endsWith('.py') || typeof content !== 'string') { continue }
+      if (!(path.endsWith('.py') || path.endsWith('.pyi')) || typeof content !== 'string') { continue }
       nextFiles.set(this.workspacePath(path), content)
     }
 

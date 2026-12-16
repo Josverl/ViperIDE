@@ -977,6 +977,34 @@ describe('TypecheckingService', () => {
         )
     })
 
+    it('hydrates and reconciles ROMFS stubs without merging them into ordinary libraries', async () => {
+        const result = resources()
+        const synced = []
+        const deleted = []
+        result.transport.syncWorkspaceFile = (path, content) => synced.push({ path, content })
+        result.transport.deleteWorkspaceFile = path => deleted.push(path)
+        const service = new TypecheckingService({ createLSPClient: async () => result })
+        const files = {
+            '/lib/helper.py': 'value = 1',
+            '/rom/lib/helper.pyi': 'value: str',
+            '/rom/lib/pkg/__init__.pyi': 'answer: int',
+            '/rom/lib/compiled.mpy': 'not source',
+        }
+
+        assert.strictEqual(service.hydrateWorkspace(files), 3)
+        await service.initialize({ workerUrl: 'blob:worker' })
+        assert.deepEqual(synced, [
+            { path: 'lib/helper.py', content: 'value = 1' },
+            { path: 'rom/lib/helper.pyi', content: 'value: str' },
+            { path: 'rom/lib/pkg/__init__.pyi', content: 'answer: int' },
+        ])
+        assert.deepEqual(service.replaceWorkspace(files), { synced: 0, deleted: 0, total: 3 })
+        assert.deepEqual(service.replaceWorkspace({ '/lib/helper.py': 'value = 1' }), {
+            synced: 0, deleted: 2, total: 1,
+        })
+        assert.deepEqual(deleted, ['rom/lib/helper.pyi', 'rom/lib/pkg/__init__.pyi'])
+    })
+
     it('retargets bindings without closing their document during a worker switch', async () => {
         const first = resources()
         const replacement = resources()

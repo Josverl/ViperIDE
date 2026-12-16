@@ -1,6 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import {
   configureTypechecking,
+  collectConsoleMessages,
   createPythonFile,
   expectVmTypecheckingReady,
   pyrightRows,
@@ -32,6 +33,7 @@ for (const { failureName, requestPattern, responseStatus } of failureScenarios) 
             contentType: "text/plain",
             body: "temporary type-checking asset failure",
           });
+
         }
       };
 
@@ -268,5 +270,70 @@ test("test_viper_tools_stubs_toggle_import_resolution", async ({ page, consoleEr
   await viperToolsStubs.check();
   await expect(missingBleNus).toHaveCount(0, { timeout: 90_000 });
 
+  expect(consoleErrors).toEqual([]);
+});
+
+test("test_romfs_sources_and_stubs_resolve_with_workspace_diagnostics", async ({ page, consoleErrors }) => {
+  await configureTypechecking(page);
+  await page.addInitScript(() => {
+    document.addEventListener("deviceConnected", event => {
+      globalThis.romfsTestPort = event.detail.port;
+    });
+  });
+  await page.goto("/?vm=1", { waitUntil: "domcontentloaded" });
+  const status = await expectVmTypecheckingReady(page);
+  await expect.poll(() => page.evaluate(() => Boolean(globalThis.romfsTestPort))).toBe(true);
+  await page.evaluate(async () => {
+    const fs = globalThis.romfsTestPort.mp.FS;
+    for (const path of ["/rom", "/rom/lib", "/rom/lib/pkg"]) { fs.mkdir(path); }
+    fs.writeFile("/rom/top.py", 'VALUE: str = "top"\n');
+    fs.writeFile("/rom/lib/rom_helper.py", "def label(value: int) -> str:\n    return str(value)\n");
+    fs.writeFile("/rom/lib/pkg/__init__.pyi", "def answer() -> str: ...\n");
+    fs.writeFile("/lib/precedence.py", "VALUE: int = 1\n");
+    fs.writeFile("/rom/lib/precedence.py", 'VALUE: str = "rom"\n');
+    await globalThis.app.refreshFileTree();
+  });
+  await createPythonFile(page, "rom_consumer.py",
+    "from rom_helper import label\nfrom top import VALUE\nfrom pkg import answer\n" +
+    "from precedence import VALUE as local_value\n\n" +
+    "first: int = label(1)\nsecond: int = VALUE\nthird: int = answer()\n" +
+    "fourth: int = local_value\n");
+  await page.locator('[data-target="diagnostics"]').click();
+  const rows = pyrightRows(page, "/rom_consumer.py");
+  await expect(rows).toHaveCount(3, { timeout: 30_000 });
+  for (const row of await rows.all()) {
+    await expect(row).toContainText("not assignable");
+    await expect(row).not.toContainText("could not be resolved");
+  }
+  await page.locator('[data-target="menu-settings"]').click();
+  await page.locator("#typecheck-mode").selectOption("strict");
+  await expect(status).toHaveAttribute("title", /strict mode/, { timeout: 90_000 });
+  await expect(rows).toHaveCount(3, { timeout: 30_000 });
+  expect(consoleErrors).toEqual([]);
+});
+
+test("test_missing_romfs_is_quiet_and_real_missing_imports_remain", async ({ page, consoleErrors }) => {
+  const messages = collectConsoleMessages(page);
+  await configureTypechecking(page);
+  await page.addInitScript(() => {
+    document.addEventListener("deviceConnected", event => {
+      globalThis.romfsTestPort = event.detail.port;
+    });
+  });
+  await page.goto("/?vm=1", { waitUntil: "domcontentloaded" });
+  const status = await expectVmTypecheckingReady(page);
+  await expect.poll(() => page.evaluate(() => Boolean(globalThis.romfsTestPort))).toBe(true);
+  await page.evaluate(async () => {
+    globalThis.romfsTestPort.mp.FS.writeFile("/lib/ordinary.py", "VALUE: int = 1\n");
+    await globalThis.app.refreshFileTree();
+  });
+  await createPythonFile(page, "no_rom.py",
+    "from ordinary import VALUE\nimport absent_romfs_module\n\nvalue: int = VALUE\nabsent_romfs_module.run()\n");
+  await page.locator('[data-target="diagnostics"]').click();
+  const rows = pyrightRows(page, "/no_rom.py");
+  await expect(rows).toHaveCount(1, { timeout: 30_000 });
+  await expect(rows.first()).toContainText('Import "absent_romfs_module" could not be resolved');
+  await expect(status).toHaveAttribute("data-state", "ready");
+  expect(messages.filter(message => /Unable to mirror .*\/rom\/|Ignoring path .*rom/.test(message))).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });

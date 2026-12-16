@@ -332,13 +332,13 @@ export class FsCache {
      * convention in app.js: opening and closing the session stays with the caller.
      */
 
-    async readFile(raw, path) {
+    async readFile(raw, path, options) {
         const hit = this._validContent(path)
         if (hit) { return hit.bytes }
 
         const gen = this._generation
-        const bytes = await raw.readFile(path)
-        if (gen === this._generation) {
+        const bytes = await raw.readFile(path, options)
+        if (bytes !== null && gen === this._generation) {
             this._content.set(path, { bytes, size: bytes.length, generation: gen })
         }
         return bytes

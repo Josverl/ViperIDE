@@ -8,7 +8,7 @@ import { report } from '../utils.js'
 import { typechecking } from './typechecking.js'
 import { catalogTypecheckingRuntimeConfig } from './typechecking_settings.js'
 
-const EXTRA_PATHS = ['/workspace/lib']
+const EXTRA_PATHS = ['/workspace/lib', '/workspace/rom', '/workspace/rom/lib']
 
 export function createTypecheckingController({ stubSelector, syncWorkspace, updateUI }) {
   let action = Promise.resolve()

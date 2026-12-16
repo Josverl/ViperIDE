@@ -127,4 +127,63 @@ describe('device type-checking workspace', () => {
         assert.deepEqual(result.errors.map(({ path }) => path), ['/invalid.py', '/missing.py'])
         assert.match(result.errors[1].error.message, /read failed/)
     })
+
+    it('mirrors ROMFS sources and stubs, quietly preserving unavailable files', async () => {
+        const reads = []
+        const replacements = []
+        const files = {
+            '/rom/top.py': 'value = 1',
+            '/rom/lib/helper.pyi': 'def label(value: int) -> str: ...',
+            '/rom/lib/pkg/__init__.pyi': 'answer: int',
+            '/rom/lib/empty.py': '',
+            '/rom/lib/unavailable.py': null,
+            '/rom/lib/compiled.mpy': new Uint8Array([77]),
+        }
+        const result = await syncDevicePythonWorkspace({
+            enabled: true,
+            scope: 'workspace',
+            raw: {},
+            fsCache: {
+                knownPaths: () => Object.keys(files),
+                get: () => ({ isDir: false }),
+                readFile: async (_raw, path, options) => {
+                    reads.push({ path, options })
+                    return files[path]
+                },
+            },
+            isSpecialPath: () => false,
+            replaceWorkspace: (files, options) => replacements.push({ files, options }),
+        })
+
+        assert.deepEqual(result.errors, [])
+        assert.deepEqual(result.files, {
+            '/rom/top.py': 'value = 1',
+            '/rom/lib/helper.pyi': 'def label(value: int) -> str: ...',
+            '/rom/lib/pkg/__init__.pyi': 'answer: int',
+            '/rom/lib/empty.py': '',
+        })
+        assert.deepEqual(replacements, [{
+            files: result.files,
+            options: { preservePaths: ['/rom/lib/unavailable.py'] },
+        }])
+        assert.lengthOf(reads, 5)
+        assert.isTrue(reads.every(({ options }) => options.optional))
+    })
+
+    it('does not hide ROMFS transport errors or invalid source encodings', async () => {
+        const result = await readDevicePythonWorkspace({}, {
+            knownPaths: () => ['/rom/lib/transport.py', '/rom/lib/invalid.pyi'],
+            get: () => ({ isDir: false }),
+            readFile: async (_raw, path) => {
+                if (path.endsWith('transport.py')) { throw new Error('Timeout') }
+                return new Uint8Array([0xff])
+            },
+        }, () => false)
+
+        assert.deepEqual(result.unavailablePaths, [])
+        assert.deepEqual(result.errors.map(({ path }) => path), [
+            '/rom/lib/transport.py', '/rom/lib/invalid.pyi',
+        ])
+        assert.strictEqual(result.errors[0].error.message, 'Timeout')
+    })
 })

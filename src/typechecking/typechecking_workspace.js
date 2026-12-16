@@ -39,37 +39,44 @@ export async function syncDevicePythonWorkspace({
   if (typeof replaceWorkspace !== 'function') {
     throw new TypeError('Device workspace sync requires replaceWorkspace')
   }
-  const workspace = await readDevicePythonWorkspace(raw, fsCache, isSpecialPath)
-  replaceWorkspace(workspace.files, {
-    preservePaths: workspace.errors.map(({ path }) => path),
+  const { files, errors, unavailablePaths } = await readDevicePythonWorkspace(raw, fsCache, isSpecialPath)
+  replaceWorkspace(files, {
+    preservePaths: [...errors.map(({ path }) => path), ...unavailablePaths],
   })
-  return { mirrored: true, ...workspace }
+  return { mirrored: true, files, errors }
 }
 
 /**
- * Read regular `.py` files known to the device filesystem cache.
+ * Read regular `.py` and `.pyi` files known to the device filesystem cache.
  *
  * Reads remain sequential because raw-mode commands cannot overlap.
  *
  * @param {object} raw Device raw-mode connection.
  * @param {object} fsCache Device filesystem cache.
  * @param {(path: string) => boolean} isSpecialPath Special-path predicate.
- * @returns {Promise<{files: Record<string, string>, errors: Array<{path: string, error: Error}>}>}
+ * @returns {Promise<{files: Record<string, string>, errors: Array<{path: string, error: Error}>, unavailablePaths: string[]}>}
  */
 export async function readDevicePythonWorkspace(raw, fsCache, isSpecialPath) {
   const files = {}
   const errors = []
+  const unavailablePaths = []
 
   // Raw-mode commands are serialized, so device reads must remain sequential.
   for (const path of fsCache.knownPaths()) {
     const entry = fsCache.get(path)
-    if (!path.endsWith('.py') || entry?.isDir || isSpecialPath(path)) { continue }
+    if (!(path.endsWith('.py') || path.endsWith('.pyi')) || entry?.isDir || isSpecialPath(path)) { continue }
     try {
-      files[path] = decodePython(await fsCache.readFile(raw, path))
+      const optional = path.startsWith('/rom/')
+      const bytes = await fsCache.readFile(raw, path, { optional })
+      if (optional && bytes === null) {
+        unavailablePaths.push(path)
+        continue
+      }
+      files[path] = decodePython(bytes)
     } catch (error) {
       errors.push({ path, error })
     }
   }
 
-  return { files, errors }
+  return { files, errors, unavailablePaths }
 }
